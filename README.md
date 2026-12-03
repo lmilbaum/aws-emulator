@@ -26,6 +26,20 @@ To start the emulator as a local process, see [Getting started](https://docs.aws
 
 Add the emulator as a dev-dependency and run it in-process, one isolated instance per test. There is no endpoint URL, certificate, or environment variable to set. Your test wires the emulator's HTTP client straight into the SDK client. See [Getting started with embedded mode](https://docs.aws.amazon.com/emulator/latest/userguide/getting-started-embedded.html), and [Building from source](#building-from-source) below.
 
+### In GitHub Actions
+
+The [`setup`](setup/README.md) composite action installs, verifies and starts AWS Emulator on a Linux runner, then exports the variables that point the AWS CLI and SDKs at it.
+
+```yaml
+steps:
+  - uses: aws/aws-emulator/setup@main
+    with:
+      version: 1.0.1036
+  - run: aws sts get-caller-identity
+```
+
+The action ref and the `version` input are separate. The ref selects the action code, and `version` selects the emulator. See [setup/README.md](setup/README.md) for inputs, outputs, and verification.
+
 ## Known issues
 
 To see how closely each service matches AWS, check the fidelity scores published with each release on the [releases page](https://github.com/aws/aws-emulator/releases). To check whether your own project is expected to work, see [Checking whether your project works with AWS Emulator](https://docs.aws.amazon.com/emulator/latest/userguide/check-project.html).

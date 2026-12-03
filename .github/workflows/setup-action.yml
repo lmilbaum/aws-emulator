@@ -1,0 +1,173 @@
+# Tests the setup/ composite action: unit tests for its shell helpers, and end-to-end runs that
+# install, verify and start the emulator on GitHub-hosted x64 and arm64 Ubuntu runners.
+
+name: setup-action
+
+on:
+  pull_request:
+    paths:
+      - "setup/**"
+      - ".github/workflows/setup-action.yml"
+      - "vendor/server/src/cli.rs"
+  push:
+    branches: [main]
+    paths:
+      - "setup/**"
+      - ".github/workflows/setup-action.yml"
+      - "vendor/server/src/cli.rs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: unit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run unit tests
+        run: bash setup/test/run.sh
+
+      - name: Lint shell scripts
+        run: shellcheck setup/*.sh setup/test/*.sh
+
+  e2e:
+    name: e2e (${{ matrix.os }}, ${{ matrix.version }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        version: [1.0.1036, 1.0.1036.1, latest]
+    env:
+      # Placeholder keys. The action must clear them so the emulator credentials are used.
+      AWS_ACCESS_KEY_ID: bogus
+      AWS_SECRET_ACCESS_KEY: bogus
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up AWS Emulator
+        id: emulator
+        uses: ./setup
+        with:
+          version: ${{ matrix.version }}
+
+      - name: Check outputs and files
+        env:
+          ENDPOINT: ${{ steps.emulator.outputs.endpoint }}
+          PORT: ${{ steps.emulator.outputs.port }}
+          CREDENTIALS_FILE: ${{ steps.emulator.outputs.credentials-file }}
+          CONFIG_FILE: ${{ steps.emulator.outputs.config-file }}
+          CA_BUNDLE: ${{ steps.emulator.outputs.ca-bundle }}
+          VERSION: ${{ steps.emulator.outputs.version }}
+          LOG_FILE: ${{ steps.emulator.outputs.log-file }}
+          PID: ${{ steps.emulator.outputs.pid }}
+        run: |
+          set -euo pipefail
+          for value in "$ENDPOINT" "$PORT" "$CONFIG_FILE" "$CA_BUNDLE" "$VERSION" "$LOG_FILE" "$PID" "$CREDENTIALS_FILE"; do
+            test -n "$value"
+          done
+          test -f "$CONFIG_FILE"
+          test -f "$CA_BUNDLE"
+          test -f "$CREDENTIALS_FILE"
+          echo "Installed AWS Emulator $VERSION at $ENDPOINT"
+
+      - name: Check AWS environment
+        env:
+          ENDPOINT: ${{ steps.emulator.outputs.endpoint }}
+        run: |
+          set -euo pipefail
+          test "$AWS_ENDPOINT_URL" = "$ENDPOINT"
+          test -z "$AWS_ACCESS_KEY_ID"
+          test -z "$AWS_SECRET_ACCESS_KEY"
+
+      - name: Check the account through the AWS CLI
+        run: |
+          set -euo pipefail
+          if ! command -v aws >/dev/null 2>&1; then
+            echo "::error::the aws CLI is required for this check"
+            exit 1
+          fi
+          account=$(aws sts get-caller-identity --query Account --output text)
+          test "$account" = 000000000000
+
+      - name: Show emulator log
+        if: failure()
+        env:
+          LOG_FILE: ${{ steps.emulator.outputs.log-file }}
+        run: |
+          echo "::group::aws-emulator log"
+          cat "$LOG_FILE" || true
+          echo "::endgroup::"
+
+      - name: Upload emulator log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: emulator-log-${{ matrix.os }}-${{ matrix.version }}
+          path: ${{ steps.emulator.outputs.log-file }}
+          if-no-files-found: warn
+
+  no-export:
+    name: export-env false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up AWS Emulator without exporting variables
+        id: emulator
+        uses: ./setup
+        with:
+          export-env: "false"
+
+      - name: Check that nothing was exported
+        run: |
+          set -euo pipefail
+          test -z "${AWS_ENDPOINT_URL:-}"
+          test -z "${AWS_SHARED_CREDENTIALS_FILE:-}"
+
+      - name: Check the account with step-scoped variables
+        env:
+          AWS_ENDPOINT_URL: ${{ steps.emulator.outputs.endpoint }}
+          AWS_CONFIG_FILE: ${{ steps.emulator.outputs.config-file }}
+          AWS_CA_BUNDLE: ${{ steps.emulator.outputs.ca-bundle }}
+          AWS_SHARED_CREDENTIALS_FILE: ${{ steps.emulator.outputs.credentials-file }}
+          AWS_EC2_METADATA_DISABLED: "true"
+          AWS_REGION: us-east-1
+          AWS_DEFAULT_REGION: us-east-1
+        run: |
+          set -euo pipefail
+          account=$(aws sts get-caller-identity --query Account --output text)
+          test "$account" = 000000000000
+
+  auth-off:
+    name: auth off
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up AWS Emulator with auth off
+        id: emulator
+        uses: ./setup
+        with:
+          auth: "off"
+
+      - name: Check that no credentials file is reported
+        env:
+          ENDPOINT: ${{ steps.emulator.outputs.endpoint }}
+          CREDENTIALS_FILE: ${{ steps.emulator.outputs.credentials-file }}
+          CA_BUNDLE: ${{ steps.emulator.outputs.ca-bundle }}
+        run: |
+          set -euo pipefail
+          test -z "$CREDENTIALS_FILE"
+          curl -sf --cacert "$CA_BUNDLE" "$ENDPOINT/__admin/health" > /dev/null

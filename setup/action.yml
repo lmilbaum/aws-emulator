@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: CC0-1.0
+name: Set up AWS Emulator
+description: Install, verify and start AWS Emulator on a Debian-based Linux runner.
+
+inputs:
+  version:
+    description: >-
+      AWS Emulator version to install: latest, or a release such as 1.0.1036 or 1.0.1036.1.
+      latest is resolved from the LTS catalog on each run.
+    required: false
+    default: latest
+  port:
+    description: Port the emulator listens on.
+    required: false
+    default: "9297"
+  telemetry:
+    description: Usage telemetry for the emulator process, on or off.
+    required: false
+    default: "off"
+  auth:
+    description: >-
+      Require SigV4 signatures. When on, the emulator writes credentials to its credentials file.
+    required: false
+    default: "on"
+  region:
+    description: AWS Region that the exported AWS_REGION and AWS_DEFAULT_REGION variables use.
+    required: false
+    default: us-east-1
+  export-env:
+    description: >-
+      Export the AWS_* variables that point SDKs and the AWS CLI at the emulator to later steps
+      through GITHUB_ENV. Set to false to scope the variables to individual steps.
+    required: false
+    default: "true"
+  startup-timeout:
+    description: Seconds to wait for the emulator to be ready, meaning healthy with its config and credentials written.
+    required: false
+    default: "60"
+
+outputs:
+  endpoint:
+    description: Emulator endpoint URL, for example https://127.0.0.1:9297.
+    value: ${{ steps.run.outputs.endpoint }}
+  port:
+    description: Port the emulator listens on.
+    value: ${{ steps.run.outputs.port }}
+  credentials-file:
+    description: Path to the emulator credentials file. Empty when auth is off.
+    value: ${{ steps.run.outputs.credentials-file }}
+  config-file:
+    description: Path to the AWS config file that points at the emulator.
+    value: ${{ steps.run.outputs.config-file }}
+  ca-bundle:
+    description: Path to the emulator CA certificate.
+    value: ${{ steps.run.outputs.ca-bundle }}
+  version:
+    description: Installed emulator version, for example 1.0.1036.
+    value: ${{ steps.run.outputs.version }}
+  log-file:
+    description: Path to the emulator log file.
+    value: ${{ steps.run.outputs.log-file }}
+  pid:
+    description: Process ID of the running emulator.
+    value: ${{ steps.run.outputs.pid }}
+
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_PORT: ${{ inputs.port }}
+        INPUT_TELEMETRY: ${{ inputs.telemetry }}
+        INPUT_AUTH: ${{ inputs.auth }}
+        INPUT_REGION: ${{ inputs.region }}
+        INPUT_EXPORT_ENV: ${{ inputs.export-env }}
+        INPUT_STARTUP_TIMEOUT: ${{ inputs.startup-timeout }}
+      run: bash "$GITHUB_ACTION_PATH/setup.sh"
+
+branding:
+  icon: cloud
+  color: orange
